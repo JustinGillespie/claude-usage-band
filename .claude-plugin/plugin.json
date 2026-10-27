@@ -1,0 +1,9 @@
+{
+  "name": "usage-band",
+  "version": "0.1.0",
+  "description": "Context, 5-hour and weekly usage meters above the prompt",
+  "author": { "name": "Justin Gillespie" },
+  "license": "MIT",
+  "repository": "https://github.com/JustinGillespie/claude-usage-band",
+  "types": "./types/index.d.ts"
+}

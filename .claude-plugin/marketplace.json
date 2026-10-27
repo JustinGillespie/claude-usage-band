@@ -1,0 +1,6 @@
+{
+  "name": "claude-usage-band",
+  "description": "Usage meters for Claude Code: context, 5-hour and weekly limits above the prompt",
+  "owner": { "name": "Justin Gillespie" },
+  "plugins": [{ "name": "usage-band", "source": "./" }]
+}
