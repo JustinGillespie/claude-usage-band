@@ -9,6 +9,9 @@ const reading = atom({ plugin: 'usage-band', key: 'reading' } as const, null)
 // `warning` theme key rendered as plain text in the band.
 const colorFor = (pct: number) => (pct >= 80 ? 'error' : pct >= 60 ? '#d29922' : 'success')
 
+// The app band's bar fill: the app's own blue until the amber and red thresholds
+const barFill = (pct: number) => (pct >= 80 ? '#e5534b' : pct >= 60 ? '#d29922' : '#4a8cf7')
+
 // Below this width the reset times are dropped so the row does not wrap
 const RESETS_MIN_COLUMNS = 60
 
@@ -37,6 +40,34 @@ const formatMinutes = (mins: number) => {
   return `${mins}m`
 }
 
+type Row = { label: string; value?: number; mins?: number }
+
+// The meters to show, in order. A window whose reset has passed holds a figure
+// from before it, so its value reads as unknown.
+const rowsOf = (r: Reading, now: number): Row[] => {
+  const windowRow = (label: string, m: Meter): Row => {
+    const mins = minutesUntil(m.resetsAt, now)
+    return { label, mins, value: mins !== undefined && mins <= 0 ? undefined : m.percent }
+  }
+  return [
+    { label: 'Context', value: r.context },
+    ...(r.fiveHour ? [windowRow('5h', r.fiveHour)] : []),
+    ...(r.week ? [windowRow('Weekly', r.week)] : []),
+  ]
+}
+
+// A small pill like the app's own Context meter; the track follows the theme
+const BAR_W = 40
+const BAR_H = 12
+const bar = (pct: number) => {
+  const fill = Math.max(BAR_H - 4, Math.round(((BAR_W - 4) * Math.min(pct, 100)) / 100))
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${BAR_W}" height="${BAR_H}" viewBox="0 0 ${BAR_W} ${BAR_H}">
+<style>.t{fill:#e3e3e0}@media (prefers-color-scheme:dark){.t{fill:#3a3a38}}</style>
+<rect class="t" x="0" y="0" width="${BAR_W}" height="${BAR_H}" rx="${BAR_H / 2}"/>
+<rect x="2" y="2" width="${fill}" height="${BAR_H - 4}" rx="${(BAR_H - 4) / 2}" fill="${barFill(pct)}"/>
+</svg>`
+}
+
 export const register: Register = on => {
   on('session.start', async ($, e, next) => {
     const result = await next(e)
@@ -54,39 +85,54 @@ export const register: Register = on => {
     const r = await read($, reading)
     if (e.props.hasSurvey || r === null) return next(e)
 
-    const { Box, Text } = $.ui.resolve(e)
-    const now = await $.clock.now()
-    const showResets = e.props.bodyColumns >= RESETS_MIN_COLUMNS
+    const rows = rowsOf(r, await $.clock.now())
 
-    const item = (label: string, pct: number | undefined, resetsAt?: string) => {
-      const mins = minutesUntil(resetsAt, now)
-      // A window whose reset has passed holds a figure from before it; show it as unknown
-      const value = mins !== undefined && mins <= 0 ? undefined : pct
+    if (e.surface === 'desktop') {
+      // The app: one quiet row of meters, each a label, a pill bar, the percent
+      // and the time to its reset, spaced like the app's own footer controls
+      const { Box, Text, Svg } = $.ui.resolve(e as typeof e & { surface: 'desktop' })
       return (
-        <Box key={label} gap="xs">
-          <Text size="caption" dimColor>{label}</Text>
-          {value === undefined ? (
-            <Text size="caption" dimColor>-</Text>
-          ) : (
-            <Text size="caption" weight="semibold" tabular color={colorFor(value)}>{`${value}%`}</Text>
-          )}
-          {showResets && value !== undefined && mins !== undefined ? (
-            <Text size="caption" dimColor>{`(${formatMinutes(mins)})`}</Text>
-          ) : null}
+        <Box flexDirection="row" flexWrap="wrap" alignItems="center" columnGap="lg" rowGap="xs" paddingX="sm">
+          {rows.map(({ label, value, mins }) => (
+            <Box key={label} flexDirection="row" alignItems="center" gap="xs">
+              <Text size="caption" dimColor>{label}</Text>
+              {value === undefined ? <Text size="caption" dimColor>-</Text> : null}
+              {value !== undefined ? (
+                <Svg source={bar(value)} alt={`${label} ${value}% used`} width={BAR_W} height={BAR_H} />
+              ) : null}
+              {value !== undefined ? (
+                <Text size="caption" weight="semibold" tabular color={colorFor(value)}>{`${value}%`}</Text>
+              ) : null}
+              {value !== undefined && mins !== undefined ? (
+                <Text size="caption" dimColor>{`· ${formatMinutes(mins)}`}</Text>
+              ) : null}
+            </Box>
+          ))}
         </Box>
       )
     }
 
-    const items = [
-      item('Context', r.context),
-      r.fiveHour ? item('5h', r.fiveHour.percent, r.fiveHour.resetsAt) : null,
-      r.week ? item('Weekly', r.week.percent, r.week.resetsAt) : null,
-    ].filter(x => x !== null)
+    const { Box, Text } = $.ui.resolve(e)
+    const showResets = e.props.bodyColumns >= RESETS_MIN_COLUMNS
+
+    const item = ({ label, value, mins }: Row) => (
+      <Box key={label} gap="xs">
+        <Text size="caption" dimColor>{label}</Text>
+        {value === undefined ? (
+          <Text size="caption" dimColor>-</Text>
+        ) : (
+          <Text size="caption" weight="semibold" tabular color={colorFor(value)}>{`${value}%`}</Text>
+        )}
+        {showResets && value !== undefined && mins !== undefined ? (
+          <Text size="caption" dimColor>{`(${formatMinutes(mins)})`}</Text>
+        ) : null}
+      </Box>
+    )
 
     return (
       <Box flexDirection="row" alignItems="center" gap="sm">
-        {items.flatMap((node, i) =>
-          i === 0 ? [node] : [<Text key={`sep${i}`} size="caption" dimColor>·</Text>, node],
+        {rows.flatMap((row, i) =>
+          i === 0 ? [item(row)] : [<Text key={`sep${i}`} size="caption" dimColor>·</Text>, item(row)],
         )}
       </Box>
     )

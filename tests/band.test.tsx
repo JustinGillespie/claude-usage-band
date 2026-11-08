@@ -37,11 +37,20 @@ test('shows each meter with the time left until its reset', async ($, on) => {
     { kind: 'five_hour', percentUsed: 71, resetsAt: inMinutes(125) },
     { kind: 'seven_day', percentUsed: 43, resetsAt: inMinutes(3 * 1440 + 60) },
   ])
-  for (const surface of ['terminal', 'desktop'] as const) {
-    const ui = await $.ui.mount(band(surface))
-    expect(await texts(ui)).toEqual(['Context', '9%', '·', '5h', '71%', '(2h 5m)', '·', 'Weekly', '43%', '(3d 1h)'])
-    await ui.unmount()
-  }
+  const ui = await $.ui.mount(band('terminal'))
+  expect(await texts(ui)).toEqual(['Context', '9%', '·', '5h', '71%', '(2h 5m)', '·', 'Weekly', '43%', '(3d 1h)'])
+  await ui.unmount()
+})
+
+test('the app band shows a bar, percent and reset for each meter', async ($, on) => {
+  await start($, on, { percent: 9.7 }, [
+    { kind: 'five_hour', percentUsed: 71, resetsAt: inMinutes(125) },
+    { kind: 'seven_day', percentUsed: 43, resetsAt: inMinutes(3 * 1440 + 60) },
+  ])
+  const ui = await $.ui.mount(band('desktop'))
+  expect(await texts(ui)).toEqual(['Context', '9%', '5h', '71%', '· 2h 5m', 'Weekly', '43%', '· 3d 1h'])
+  expect((await ui.findAll({ type: 'Svg' })).length).toBe(3)
+  await ui.unmount()
 })
 
 test('an unknown context reads as a dash, never 0%', async ($, on) => {
