@@ -1,9 +1,14 @@
 import { atom, read, update } from 'claude-code'
-import type { Register, SessionContextUsage, SessionRateLimit } from 'claude-code'
+import type { EngineInterface, Register, SessionContextUsage, SessionRateLimit } from 'claude-code'
 
 import type { Meter, Reading } from '../types'
 
 const reading = atom({ plugin: 'usage-band', key: 'reading' } as const, null)
+
+// The auto-compact window the app's own Context meter measures against, and the
+// model window it was read under. `context.percent` divides by the model's whole
+// window, which can be far larger, so the band reads it from the breakdown.
+const compactWindow = atom({ plugin: 'usage-band', key: 'compactWindow' } as const, null)
 
 // Same thresholds as statusline/statusline.sh. Amber is a hex literal because the
 // `warning` theme key rendered as plain text in the band.
@@ -15,13 +20,20 @@ const barFill = (pct: number) => (pct >= 80 ? '#e5534b' : pct >= 60 ? '#d29922' 
 // Below this width the reset times are dropped so the row does not wrap
 const RESETS_MIN_COLUMNS = 60
 
-const toReading = (context: SessionContextUsage, limits: SessionRateLimit[]): Reading => {
+// Context as a share of the compaction window, like the app's meter; the model's
+// whole window only when that is unknown
+const contextPercent = (context: SessionContextUsage, max: number | undefined) => {
+  if (context.tokens !== undefined && max !== undefined && max > 0) return Math.floor((context.tokens * 100) / max)
+  return context.percent === undefined ? undefined : Math.floor(context.percent)
+}
+
+const toReading = (context: SessionContextUsage, limits: SessionRateLimit[], max?: number): Reading => {
   const meter = (kind: string): Meter | undefined => {
     const l = limits.find(x => x.kind === kind)
     return l && { percent: Math.floor(l.percentUsed), resetsAt: l.resetsAt }
   }
   return {
-    context: context.percent === undefined ? undefined : Math.floor(context.percent),
+    context: contextPercent(context, max),
     fiveHour: meter('five_hour'),
     week: meter('seven_day'),
   }
@@ -68,16 +80,34 @@ const bar = (pct: number) => {
 </svg>`
 }
 
+// The compaction window for the model window in use. Read once per model window
+// with the local `summary` estimate, which sends no requests; read again after a
+// compaction, when `tokens` is unknown, in case the settings changed it.
+const compactWindowFor = async ($: EngineInterface, context: SessionContextUsage): Promise<number | undefined> => {
+  const known = await read($, compactWindow)
+  if (known !== null && known.window === context.window && context.tokens !== undefined) return known.max
+  try {
+    const { breakdown } = (await $.session.usage({ breakdown: 'summary' })).context
+    if (!breakdown || !(breakdown.rawMaxTokens > 0)) return known?.max
+    await update($, compactWindow, () => ({ window: context.window, max: breakdown.rawMaxTokens }))
+    return breakdown.rawMaxTokens
+  } catch {
+    return known?.max
+  }
+}
+
 export const register: Register = on => {
   on('session.start', async ($, e, next) => {
     const result = await next(e)
     const { context, rateLimits } = await $.session.usage()
-    await update($, reading, () => toReading(context, rateLimits))
+    const max = await compactWindowFor($, context)
+    await update($, reading, () => toReading(context, rateLimits, max))
     return result
   })
 
   on('session.measure', async ($, e, next) => {
-    await update($, reading, () => toReading(e.context, e.rateLimits))
+    const max = await compactWindowFor($, e.context)
+    await update($, reading, () => toReading(e.context, e.rateLimits, max))
     return next(e)
   })
 
